@@ -103,22 +103,16 @@ void mldsa_poly_add(mldsa_poly *result, const mldsa_poly *left, const mldsa_poly
 {
     size_t i;
 
-    for (i = 0; i < MLDSA_N; ++i) {
-        result->coeffs[i] = left->coeffs[i] + right->coeffs[i];
-        if (result->coeffs[i] >= MLDSA_Q)
-            result->coeffs[i] -= MLDSA_Q;
-    }
+    for (i = 0; i < MLDSA_N; ++i)
+        result->coeffs[i] = mldsa_freeze((int64_t)left->coeffs[i] + right->coeffs[i]);
 }
 
 void mldsa_poly_sub(mldsa_poly *result, const mldsa_poly *left, const mldsa_poly *right)
 {
     size_t i;
 
-    for (i = 0; i < MLDSA_N; ++i) {
-        result->coeffs[i] = left->coeffs[i] - right->coeffs[i];
-        if (result->coeffs[i] < 0)
-            result->coeffs[i] += MLDSA_Q;
-    }
+    for (i = 0; i < MLDSA_N; ++i)
+        result->coeffs[i] = mldsa_freeze((int64_t)left->coeffs[i] - right->coeffs[i]);
 }
 
 void mldsa_poly_pointwise(mldsa_poly *result, const mldsa_poly *left, const mldsa_poly *right)
@@ -128,4 +122,120 @@ void mldsa_poly_pointwise(mldsa_poly *result, const mldsa_poly *left, const mlds
     for (i = 0; i < MLDSA_N; ++i)
         result->coeffs[i] =
             mldsa_freeze((int64_t)left->coeffs[i] * right->coeffs[i]);
+}
+
+void mldsa_poly_reduce(mldsa_poly *poly)
+{
+    size_t i;
+
+    for (i = 0; i < MLDSA_N; ++i)
+        poly->coeffs[i] = mldsa_freeze(poly->coeffs[i]);
+}
+
+void mldsa_poly_caddq(mldsa_poly *poly)
+{
+    size_t i;
+
+    for (i = 0; i < MLDSA_N; ++i)
+        if (poly->coeffs[i] < 0)
+            poly->coeffs[i] += MLDSA_Q;
+}
+
+void mldsa_poly_power2round(mldsa_poly *high, mldsa_poly *low, const mldsa_poly *input)
+{
+    size_t i;
+    int32_t value;
+
+    for (i = 0; i < MLDSA_N; ++i) {
+        value = mldsa_freeze(input->coeffs[i]);
+        high->coeffs[i] = (value + 4095) >> 13;
+        low->coeffs[i] = value - (high->coeffs[i] << 13);
+    }
+}
+
+void mldsa_poly_decompose(mldsa_poly *high, mldsa_poly *low, const mldsa_poly *input, const mldsa_params *params)
+{
+    size_t i;
+    int32_t value;
+    int32_t alpha = (int32_t)(2 * params->gamma2);
+    int32_t maximum = params->gamma2 == 95232 ? 43 : 15;
+    int32_t upper;
+
+    for (i = 0; i < MLDSA_N; ++i) {
+        value = mldsa_freeze(input->coeffs[i]);
+        upper = (value + (int32_t)params->gamma2) / alpha;
+        if (upper > maximum)
+            upper = 0;
+        high->coeffs[i] = upper;
+        low->coeffs[i] = value - upper * alpha;
+        if (low->coeffs[i] > (MLDSA_Q - 1) / 2)
+            low->coeffs[i] -= MLDSA_Q;
+    }
+}
+
+void mldsa_poly_make_hint(mldsa_poly *hint, const mldsa_poly *low, const mldsa_poly *high, const mldsa_params *params)
+{
+    size_t i;
+    int32_t bound = (int32_t)params->gamma2;
+
+    for (i = 0; i < MLDSA_N; ++i)
+        hint->coeffs[i] = low->coeffs[i] > bound ||
+            low->coeffs[i] < -bound ||
+            (low->coeffs[i] == -bound && high->coeffs[i] != 0);
+}
+
+void mldsa_poly_use_hint(mldsa_poly *output, const mldsa_poly *input, const mldsa_poly *hint, const mldsa_params *params)
+{
+    mldsa_poly high;
+    mldsa_poly low;
+    size_t i;
+    int32_t maximum = params->gamma2 == 95232 ? 43 : 15;
+
+    mldsa_poly_decompose(&high, &low, input, params);
+    for (i = 0; i < MLDSA_N; ++i) {
+        if (!hint->coeffs[i]) {
+            output->coeffs[i] = high.coeffs[i];
+        } else if (low.coeffs[i] > 0) {
+            output->coeffs[i] = high.coeffs[i] == maximum ? 0 : high.coeffs[i] + 1;
+        } else {
+            output->coeffs[i] = high.coeffs[i] == 0 ? maximum : high.coeffs[i] - 1;
+        }
+    }
+
+    mldsa_secure_zero(&high, sizeof(high));
+    mldsa_secure_zero(&low, sizeof(low));
+}
+
+int mldsa_poly_chknorm(const mldsa_poly *poly, uint32_t bound)
+{
+    size_t i;
+    int32_t value;
+
+    if (bound > (MLDSA_Q - 1) / 2)
+        return 1;
+
+    for (i = 0; i < MLDSA_N; ++i) {
+        value = poly->coeffs[i];
+        if (value < 0)
+            value = -value;
+        if ((uint32_t)value >= bound)
+            return 1;
+    }
+
+    return 0;
+}
+
+void mldsa_poly_mul(mldsa_poly *result, const mldsa_poly *left, const mldsa_poly *right)
+{
+    mldsa_poly a = *left;
+    mldsa_poly b = *right;
+
+    mldsa_poly_reduce(&a);
+    mldsa_poly_reduce(&b);
+    mldsa_poly_ntt(&a);
+    mldsa_poly_ntt(&b);
+    mldsa_poly_pointwise(result, &a, &b);
+    mldsa_poly_invntt(result);
+    mldsa_secure_zero(&a, sizeof(a));
+    mldsa_secure_zero(&b, sizeof(b));
 }

@@ -12,6 +12,7 @@ add_library(mldsa STATIC
     src/common.c
     src/codec.c
     src/libmldsa.c
+    src/mldsa.c
     src/params.c
     src/poly.c
     src/shake.c

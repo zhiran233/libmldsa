@@ -136,3 +136,14 @@ void mldsa_shake_squeeze(mldsa_shake_ctx *ctx, uint8_t *output, size_t length)
         ++ctx->position;
     }
 }
+
+void mldsa_hash(uint8_t *output, size_t output_length, const uint8_t *input, size_t input_length)
+{
+    mldsa_shake_ctx ctx;
+
+    mldsa_shake256_init(&ctx);
+    mldsa_shake_absorb(&ctx, input, input_length);
+    mldsa_shake_finalize(&ctx);
+    mldsa_shake_squeeze(&ctx, output, output_length);
+    mldsa_shake_clear(&ctx);
+}
