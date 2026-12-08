@@ -54,12 +54,12 @@ static void mldsa_sample_eta(mldsa_poly *poly, const uint8_t seed[64], uint16_t 
         mldsa_shake_squeeze(&ctx, &byte, 1);
         value = byte & 15;
         if (value <= max) {
-            coefficient = params->eta == 2 ? 2 - value : 2 - value % 5;
+            coefficient = (int32_t)params->eta - value;
             poly->coeffs[count++] = coefficient;
         }
         value = byte >> 4;
         if (value <= max && count < MLDSA_N) {
-            coefficient = params->eta == 2 ? 2 - value : 2 - value % 5;
+            coefficient = (int32_t)params->eta - value;
             poly->coeffs[count++] = coefficient;
         }
     }
@@ -361,11 +361,10 @@ mldsa_status mldsa_keygen(
         return MLDSA_ERROR_BUFFER_TOO_SMALL;
 
     mldsa_shake_ctx ctx;
-    uint8_t keygen_input[35];
+    uint8_t keygen_input[34];
     memcpy(keygen_input, seed, 32);
-    keygen_input[32] = 0;
-    keygen_input[33] = params->k;
-    keygen_input[34] = params->l;
+    keygen_input[32] = params->k;
+    keygen_input[33] = params->l;
     mldsa_shake256_init(&ctx);
     mldsa_shake_absorb(&ctx, keygen_input, sizeof(keygen_input));
     mldsa_shake_finalize(&ctx);
@@ -440,7 +439,6 @@ mldsa_status mldsa_sign(
     mldsa_poly y[7];
     mldsa_poly z[7];
     mldsa_poly w[8];
-    mldsa_poly w1[8];
     mldsa_poly cs[8];
     mldsa_poly ct0[8];
     mldsa_poly r0[8];
@@ -492,7 +490,7 @@ mldsa_status mldsa_sign(
 
         mldsa_matrix_vector(w, rho, y, params);
         for (i = 0; i < params->k; ++i)
-            mldsa_poly_decompose(&hints[i], &low, &w[i], params);
+            mldsa_poly_decompose(&hints[i], &w0[i], &w[i], params);
 
         offset = 0;
         for (i = 0; i < params->k; ++i) {
@@ -523,13 +521,9 @@ mldsa_status mldsa_sign(
             continue;
 
         for (i = 0; i < params->k; ++i) {
-            mldsa_poly_sub(&temp, &w[i], &cs[i]);
-            mldsa_poly_add(&temp, &temp, &ct0[i]);
-            mldsa_poly_decompose(&w1[i], &low, &temp, params);
-            for (j = 0; j < MLDSA_N; ++j)
-                low.coeffs[j] = ct0[i].coeffs[j] > MLDSA_Q / 2 ?
-                    MLDSA_Q - ct0[i].coeffs[j] : -ct0[i].coeffs[j];
-            mldsa_poly_make_hint(&hints[i], &low, &w1[i], params);
+            mldsa_poly_add(&temp, &r0[i], &ct0[i]);
+            mldsa_poly_center(&temp);
+            mldsa_poly_make_hint(&hints[i], &temp, &hints[i], params);
         }
 
         packed_length = 0;
@@ -555,7 +549,6 @@ mldsa_status mldsa_sign(
         mldsa_secure_zero(s2, sizeof(s2));
         mldsa_secure_zero(t0, sizeof(t0));
         mldsa_secure_zero(w0, sizeof(w0));
-        mldsa_secure_zero(w1, sizeof(w1));
         mldsa_secure_zero(y, sizeof(y));
         mldsa_secure_zero(z, sizeof(z));
         mldsa_secure_zero(w, sizeof(w));
@@ -578,7 +571,6 @@ mldsa_status mldsa_sign(
     mldsa_secure_zero(s2, sizeof(s2));
     mldsa_secure_zero(t0, sizeof(t0));
     mldsa_secure_zero(w0, sizeof(w0));
-    mldsa_secure_zero(w1, sizeof(w1));
     mldsa_secure_zero(y, sizeof(y));
     mldsa_secure_zero(z, sizeof(z));
     mldsa_secure_zero(w, sizeof(w));
