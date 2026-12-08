@@ -5,8 +5,8 @@ implementing FIPS 204 ML-DSA for Bitcoin and other constrained environments.
 
 ## Status
 
-This repository currently contains only the initial C library scaffold. No
-cryptographic algorithms or ML-DSA operations are implemented yet.
+The library currently provides its internal Keccak-f[1600] and streaming
+SHAKE128/SHAKE256 foundation. ML-DSA operations are not implemented yet.
 
 ## Build and test
 

@@ -15,25 +15,31 @@ static const uint64_t mldsa_round_constants[24] = {
     UINT64_C(0x0000000080000001), UINT64_C(0x8000000080008008)
 };
 
-static const unsigned char mldsa_rotation_offsets[25] = {
-    0, 1, 62, 28, 27,
-    36, 44, 6, 55, 20,
-    3, 10, 43, 25, 39,
-    41, 45, 15, 21, 8,
-    18, 2, 61, 56, 14
+static const unsigned char mldsa_rotation_offsets[24] = {
+    1, 3, 6, 10, 15, 21, 28, 36,
+    45, 55, 2, 14, 27, 41, 56, 8,
+    25, 43, 62, 18, 39, 61, 20, 44
+};
+
+static const unsigned char mldsa_permutation[24] = {
+    10, 7, 11, 17, 18, 3, 5, 16,
+    8, 21, 24, 4, 15, 23, 19, 13,
+    12, 2, 20, 14, 22, 9, 6, 1
 };
 
 static uint64_t mldsa_rotate_left(uint64_t value, unsigned int shift)
 {
-    return (value << shift) | (value >> (64 - shift));
+    return (value << shift) | (value >> ((64 - shift) & 63));
 }
 
 static void mldsa_keccak_f1600(uint64_t state[25])
 {
     uint64_t columns[5];
-    uint64_t delta[5];
-    uint64_t permuted[25];
+    uint64_t value;
+    uint64_t displaced;
+    size_t lane;
     unsigned int round;
+    unsigned int i;
     unsigned int x;
     unsigned int y;
 
@@ -41,29 +47,34 @@ static void mldsa_keccak_f1600(uint64_t state[25])
         for (x = 0; x < 5; ++x)
             columns[x] = state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20];
 
-        for (x = 0; x < 5; ++x)
-            delta[x] = columns[(x + 4) % 5] ^ mldsa_rotate_left(columns[(x + 1) % 5], 1);
+        for (x = 0; x < 5; ++x) {
+            value = columns[(x + 4) % 5] ^ mldsa_rotate_left(columns[(x + 1) % 5], 1);
+            for (y = 0; y < 25; y += 5)
+                state[x + y] ^= value;
+        }
 
-        for (y = 0; y < 5; ++y)
-            for (x = 0; x < 5; ++x)
-                state[x + 5 * y] ^= delta[x];
+        value = state[1];
+        for (i = 0; i < 24; ++i) {
+            lane = mldsa_permutation[i];
+            displaced = state[lane];
+            state[lane] = mldsa_rotate_left(value, mldsa_rotation_offsets[i]);
+            value = displaced;
+        }
 
-        for (y = 0; y < 5; ++y)
+        for (y = 0; y < 25; y += 5) {
             for (x = 0; x < 5; ++x)
-                permuted[y + 5 * ((2 * x + 3 * y) % 5)] =
-                    mldsa_rotate_left(state[x + 5 * y], mldsa_rotation_offsets[x + 5 * y]);
-
-        for (y = 0; y < 5; ++y)
+                columns[x] = state[y + x];
             for (x = 0; x < 5; ++x)
-                state[x + 5 * y] = permuted[x + 5 * y] ^
-                    (~permuted[(x + 1) % 5 + 5 * y] & permuted[(x + 2) % 5 + 5 * y]);
+                state[y + x] = columns[x] ^ (~columns[(x + 1) % 5] & columns[(x + 2) % 5]);
+        }
 
         state[0] ^= mldsa_round_constants[round];
     }
+}
 
-    mldsa_secure_zero(columns, sizeof(columns));
-    mldsa_secure_zero(delta, sizeof(delta));
-    mldsa_secure_zero(permuted, sizeof(permuted));
+void mldsa_shake_clear(mldsa_shake_ctx *ctx)
+{
+    mldsa_secure_zero(ctx, sizeof(*ctx));
 }
 
 void mldsa_shake128_init(mldsa_shake_ctx *ctx)
@@ -106,7 +117,6 @@ void mldsa_shake_finalize(mldsa_shake_ctx *ctx)
     ctx->state[lane] ^= UINT64_C(0x80) << shift;
     mldsa_keccak_f1600(ctx->state);
     ctx->position = 0;
-    ctx->squeezing = 1;
 }
 
 void mldsa_shake_squeeze(mldsa_shake_ctx *ctx, uint8_t *output, size_t length)

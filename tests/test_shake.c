@@ -2,14 +2,14 @@
 
 #include "internal.h"
 
-static const uint8_t shake128_abc[32] = {
+static const uint8_t expected_shake128_abc[32] = {
     0x58, 0x81, 0x09, 0x2d, 0xd8, 0x18, 0xbf, 0x5c,
     0xf8, 0xa3, 0xdd, 0xb7, 0x93, 0xfb, 0xcb, 0xa7,
     0x40, 0x97, 0xd5, 0xc5, 0x26, 0xa6, 0xd3, 0x5f,
     0x97, 0xb8, 0x33, 0x51, 0x94, 0x0f, 0x2c, 0xc8
 };
 
-static const uint8_t shake256_abc[64] = {
+static const uint8_t expected_shake256_abc[64] = {
     0x48, 0x33, 0x66, 0x60, 0x13, 0x60, 0xa8, 0x77,
     0x1c, 0x68, 0x63, 0x08, 0x0c, 0xc4, 0x11, 0x4d,
     0x8d, 0xb4, 0x45, 0x30, 0xf8, 0xf1, 0xe1, 0xee,
@@ -18,6 +18,20 @@ static const uint8_t shake256_abc[64] = {
     0xc7, 0x57, 0x44, 0xc0, 0x52, 0x7e, 0x1f, 0xaa,
     0x9f, 0x87, 0x26, 0xe4, 0x62, 0xa1, 0x2a, 0x4f,
     0xeb, 0x06, 0xbd, 0x88, 0x01, 0xe7, 0x51, 0xe4
+};
+
+static const uint8_t expected_shake256_empty[32] = {
+    0x46, 0xb9, 0xdd, 0x2b, 0x0b, 0xa8, 0x8d, 0x13,
+    0x23, 0x3b, 0x3f, 0xeb, 0x74, 0x3e, 0xeb, 0x24,
+    0x3f, 0xcd, 0x52, 0xea, 0x62, 0xb8, 0x1b, 0x82,
+    0xb5, 0x0c, 0x27, 0x64, 0x6e, 0xd5, 0x76, 0x2f
+};
+
+static const uint8_t expected_shake256_rate_input[32] = {
+    0xb7, 0xff, 0x40, 0x73, 0xb3, 0xf5, 0xa8, 0xea,
+    0xbd, 0x6e, 0x17, 0x70, 0x5c, 0xa7, 0xf6, 0x76,
+    0x1a, 0x31, 0x05, 0x8f, 0x9d, 0xf7, 0x81, 0xa6,
+    0xa4, 0x7e, 0x3a, 0x30, 0x63, 0xb9, 0xd6, 0x7a
 };
 
 static int test_shake128(void)
@@ -32,7 +46,7 @@ static int test_shake128(void)
     mldsa_shake_squeeze(&ctx, output, sizeof(output));
     mldsa_shake_clear(&ctx);
 
-    return memcmp(output, shake128_abc, sizeof(output)) != 0;
+    return memcmp(output, expected_shake128_abc, sizeof(output)) != 0;
 }
 
 static int test_shake256(void)
@@ -47,10 +61,36 @@ static int test_shake256(void)
     mldsa_shake_squeeze(&ctx, output + 17, sizeof(output) - 17);
     mldsa_shake_clear(&ctx);
 
-    return memcmp(output, shake256_abc, sizeof(output)) != 0;
+    return memcmp(output, expected_shake256_abc, sizeof(output)) != 0;
+}
+
+static int test_shake256_boundaries(void)
+{
+    mldsa_shake_ctx ctx;
+    uint8_t input[136];
+    uint8_t output[137];
+    size_t i;
+    int failed;
+
+    for (i = 0; i < sizeof(input); ++i)
+        input[i] = (uint8_t)i;
+
+    mldsa_shake256_init(&ctx);
+    mldsa_shake_absorb(&ctx, input, sizeof(input));
+    mldsa_shake_finalize(&ctx);
+    mldsa_shake_squeeze(&ctx, output, 32);
+    mldsa_shake_clear(&ctx);
+    failed = memcmp(output, expected_shake256_rate_input, 32) != 0;
+
+    mldsa_shake256_init(&ctx);
+    mldsa_shake_finalize(&ctx);
+    mldsa_shake_squeeze(&ctx, output, sizeof(output));
+    mldsa_shake_clear(&ctx);
+
+    return failed || memcmp(output, expected_shake256_empty, 32) != 0 || output[136] != 0x94;
 }
 
 int main(void)
 {
-    return test_shake128() || test_shake256();
+    return test_shake128() || test_shake256() || test_shake256_boundaries();
 }
