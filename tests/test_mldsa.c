@@ -56,9 +56,12 @@ static int test_parameter_set(size_t index)
     uint8_t signature[4627];
     uint8_t context[3] = {0, 1, 2};
     uint8_t message[5] = {5, 4, 3, 2, 1};
+    const mldsa_params *params = mldsa_params_get(parameter_set);
     size_t public_key_length = mldsa_public_key_size(parameter_set);
     size_t secret_key_length = mldsa_secret_key_size(parameter_set);
     size_t signature_length = 0;
+    size_t hint_offset;
+    uint8_t hint_end;
 
     memcpy(seed, seeds[index], sizeof(seed));
 
@@ -107,29 +110,43 @@ static int test_parameter_set(size_t index)
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             context, sizeof(context), signature, signature_length) != MLDSA_OK)
         return 13;
-    context[0] ^= 1;
+    hint_offset = params->ctilde_bytes + params->l * mldsa_poly_z_bytes(params);
+    hint_end = signature[hint_offset + params->omega];
+    signature[hint_offset + params->omega] = (uint8_t)(params->omega + 1);
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             context, sizeof(context), signature, signature_length) != MLDSA_ERROR_INVALID_SIGNATURE)
         return 14;
+    signature[hint_offset + params->omega] = hint_end;
+    context[0] ^= 1;
+    if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
+            context, sizeof(context), signature, signature_length) != MLDSA_ERROR_INVALID_SIGNATURE)
+        return 15;
+    if (mldsa_sign(parameter_set, secret_key, secret_key_length, NULL, 0,
+            NULL, 0, randomness, signature, sizeof(signature),
+            &signature_length) != MLDSA_OK)
+        return 16;
+    if (mldsa_verify(parameter_set, public_key, public_key_length, NULL, 0,
+            NULL, 0, signature, signature_length) != MLDSA_OK)
+        return 17;
 
     signature[signature_length - 1] ^= 1;
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             context, sizeof(context), signature, signature_length) != MLDSA_ERROR_INVALID_SIGNATURE)
-        return 15;
+        return 18;
 
     memset(secret_key, 0, secret_key_length);
     if (mldsa_sign(parameter_set, secret_key, secret_key_length, message, sizeof(message),
             context, sizeof(context), randomness, signature, sizeof(signature),
             &signature_length) != MLDSA_ERROR_INVALID_KEY)
-        return 16;
+        return 19;
     if (mldsa_public_key_size(0) || mldsa_secret_key_size(0) || mldsa_signature_size(0))
-        return 17;
+        return 20;
     if (mldsa_keygen(0, seed, public_key, sizeof(public_key), secret_key, sizeof(secret_key)) !=
             MLDSA_ERROR_INVALID_ARGUMENT)
-        return 18;
+        return 21;
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             context, 256, signature, signature_length) != MLDSA_ERROR_INVALID_ARGUMENT)
-        return 19;
+        return 22;
 
     return 0;
 }

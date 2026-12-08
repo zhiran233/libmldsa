@@ -31,3 +31,7 @@ message or context; otherwise provide valid buffers. Contexts are limited to
 
 Return values use `mldsa_status`; verification returns
 `MLDSA_ERROR_INVALID_SIGNATURE` for malformed or non-verifying signatures.
+
+Ensure the target has enough stack for the operations. On the tested GCC
+64-bit build, signing uses roughly 43 KiB at peak, including nested calls;
+actual usage depends on compiler and optimization settings.

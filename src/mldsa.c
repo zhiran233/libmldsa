@@ -112,40 +112,44 @@ static void mldsa_sample_in_ball(mldsa_poly *poly, const uint8_t *seed, const ml
     mldsa_shake_clear(&ctx);
 }
 
+static void mldsa_poly_center(mldsa_poly *poly);
+
 static void mldsa_matrix_vector(
     mldsa_poly output[8],
     const uint8_t rho[32],
-    const mldsa_poly vector[7],
+    mldsa_poly vector[7],
     const mldsa_params *params)
 {
     mldsa_poly matrix_poly;
     mldsa_poly product;
     mldsa_poly sum;
-    mldsa_poly vector_ntt[7];
     size_t row;
     size_t column;
 
     for (column = 0; column < params->l; ++column) {
-        vector_ntt[column] = vector[column];
-        mldsa_poly_reduce(&vector_ntt[column]);
-        mldsa_poly_ntt(&vector_ntt[column]);
+        mldsa_poly_reduce(&vector[column]);
+        mldsa_poly_ntt(&vector[column]);
     }
 
     for (row = 0; row < params->k; ++row) {
         memset(&sum, 0, sizeof(sum));
         for (column = 0; column < params->l; ++column) {
             mldsa_sample_uniform(&matrix_poly, rho, (uint8_t)row, (uint8_t)column);
-            mldsa_poly_pointwise(&product, &matrix_poly, &vector_ntt[column]);
+            mldsa_poly_pointwise(&product, &matrix_poly, &vector[column]);
             mldsa_poly_add(&sum, &sum, &product);
         }
         mldsa_poly_invntt(&sum);
         output[row] = sum;
     }
 
+    for (column = 0; column < params->l; ++column) {
+        mldsa_poly_invntt(&vector[column]);
+        mldsa_poly_center(&vector[column]);
+    }
+
     mldsa_secure_zero(&matrix_poly, sizeof(matrix_poly));
     mldsa_secure_zero(&product, sizeof(product));
     mldsa_secure_zero(&sum, sizeof(sum));
-    mldsa_secure_zero(vector_ntt, sizeof(vector_ntt));
 }
 
 static void mldsa_hash_mu(
@@ -251,8 +255,6 @@ static void mldsa_poly_center(mldsa_poly *poly)
 
 static void mldsa_unpack_secret(
     mldsa_poly s1[7],
-    mldsa_poly s2[8],
-    mldsa_poly t0[8],
     const uint8_t *secret_key,
     const mldsa_params *params)
 {
@@ -263,43 +265,54 @@ static void mldsa_unpack_secret(
         mldsa_poly_unpack_eta(&s1[i], secret_key + offset, params);
         offset += mldsa_poly_eta_bytes(params);
     }
-    for (i = 0; i < params->k; ++i) {
-        mldsa_poly_unpack_eta(&s2[i], secret_key + offset, params);
-        offset += mldsa_poly_eta_bytes(params);
-    }
-    for (i = 0; i < params->k; ++i)
-        mldsa_poly_unpack_t0(&t0[i], secret_key + offset + i * 416);
 }
 
 static int mldsa_secret_valid(
     const uint8_t *secret_key,
     const mldsa_params *params,
-    const mldsa_poly s1[7],
-    const mldsa_poly s2[8],
-    const mldsa_poly t0[8])
+    mldsa_poly s1[7])
 {
     uint8_t public_key[32 + 8 * 320];
     uint8_t tr[64];
     mldsa_poly t[8];
     mldsa_poly high;
     mldsa_poly low;
+    mldsa_poly s2;
+    mldsa_poly t0;
     size_t i;
     size_t j;
     int valid;
+    size_t s2_offset = 128 + params->l * mldsa_poly_eta_bytes(params);
+    size_t t0_offset = s2_offset + params->k * mldsa_poly_eta_bytes(params);
 
     memcpy(public_key, secret_key, 32);
     mldsa_matrix_vector(t, secret_key, s1, params);
     for (i = 0; i < params->k; ++i) {
-        mldsa_poly_add(&t[i], &t[i], &s2[i]);
-        mldsa_poly_power2round(&high, &low, &t[i]);
-        mldsa_poly_pack_t1(public_key + 32 + i * 320, &high);
+        mldsa_poly_unpack_eta(&s2, secret_key + s2_offset + i * mldsa_poly_eta_bytes(params), params);
         for (j = 0; j < MLDSA_N; ++j)
-            if (low.coeffs[j] != t0[i].coeffs[j]) {
+            if (s2.coeffs[j] < -(int32_t)params->eta || s2.coeffs[j] > params->eta) {
                 mldsa_secure_zero(public_key, sizeof(public_key));
                 mldsa_secure_zero(tr, sizeof(tr));
                 mldsa_secure_zero(t, sizeof(t));
                 mldsa_secure_zero(&high, sizeof(high));
                 mldsa_secure_zero(&low, sizeof(low));
+                mldsa_secure_zero(&s2, sizeof(s2));
+                mldsa_secure_zero(&t0, sizeof(t0));
+                return 0;
+            }
+        mldsa_poly_add(&t[i], &t[i], &s2);
+        mldsa_poly_power2round(&high, &low, &t[i]);
+        mldsa_poly_pack_t1(public_key + 32 + i * 320, &high);
+        mldsa_poly_unpack_t0(&t0, secret_key + t0_offset + i * 416);
+        for (j = 0; j < MLDSA_N; ++j)
+            if (low.coeffs[j] != t0.coeffs[j]) {
+                mldsa_secure_zero(public_key, sizeof(public_key));
+                mldsa_secure_zero(tr, sizeof(tr));
+                mldsa_secure_zero(t, sizeof(t));
+                mldsa_secure_zero(&high, sizeof(high));
+                mldsa_secure_zero(&low, sizeof(low));
+                mldsa_secure_zero(&s2, sizeof(s2));
+                mldsa_secure_zero(&t0, sizeof(t0));
                 return 0;
             }
     }
@@ -311,6 +324,8 @@ static int mldsa_secret_valid(
     mldsa_secure_zero(t, sizeof(t));
     mldsa_secure_zero(&high, sizeof(high));
     mldsa_secure_zero(&low, sizeof(low));
+    mldsa_secure_zero(&s2, sizeof(s2));
+    mldsa_secure_zero(&t0, sizeof(t0));
     return valid;
 }
 
@@ -433,15 +448,8 @@ mldsa_status mldsa_sign(
     const uint8_t *key;
     const uint8_t *tr;
     mldsa_poly s1[7];
-    mldsa_poly s2[8];
-    mldsa_poly t0[8];
-    mldsa_poly w0[8];
     mldsa_poly y[7];
-    mldsa_poly z[7];
     mldsa_poly w[8];
-    mldsa_poly cs[8];
-    mldsa_poly ct0[8];
-    mldsa_poly r0[8];
     mldsa_poly hints[8];
     mldsa_poly challenge;
     mldsa_poly temp;
@@ -465,16 +473,12 @@ mldsa_status mldsa_sign(
     rho = secret_key;
     key = secret_key + 32;
     tr = secret_key + 64;
-    mldsa_unpack_secret(s1, s2, t0, secret_key, params);
+    mldsa_unpack_secret(s1, secret_key, params);
     for (i = 0; i < params->l; ++i)
         for (j = 0; j < MLDSA_N; ++j)
             if (s1[i].coeffs[j] < -(int32_t)params->eta || s1[i].coeffs[j] > params->eta)
                 goto invalid_key;
-    for (i = 0; i < params->k; ++i)
-        for (j = 0; j < MLDSA_N; ++j)
-            if (s2[i].coeffs[j] < -(int32_t)params->eta || s2[i].coeffs[j] > params->eta)
-                goto invalid_key;
-    if (!mldsa_secret_valid(secret_key, params, s1, s2, t0))
+    if (!mldsa_secret_valid(secret_key, params, s1))
         goto invalid_key;
 
     mldsa_hash_mu(mu, tr, context, context_length, message, message_length);
@@ -490,7 +494,7 @@ mldsa_status mldsa_sign(
 
         mldsa_matrix_vector(w, rho, y, params);
         for (i = 0; i < params->k; ++i)
-            mldsa_poly_decompose(&hints[i], &w0[i], &w[i], params);
+            mldsa_poly_decompose(&hints[i], &w[i], &w[i], params);
 
         offset = 0;
         for (i = 0; i < params->k; ++i) {
@@ -503,28 +507,36 @@ mldsa_status mldsa_sign(
         mldsa_sample_in_ball(&challenge, challenge_seed, params);
 
         for (i = 0; i < params->l; ++i) {
-            mldsa_poly_mul(&cs[i], &challenge, &s1[i]);
-            mldsa_poly_add(&z[i], &y[i], &cs[i]);
-            mldsa_poly_center(&z[i]);
+            mldsa_poly_mul(&temp, &challenge, &s1[i]);
+            mldsa_poly_add(&y[i], &y[i], &temp);
+            mldsa_poly_center(&y[i]);
         }
-        if (mldsa_norm_vector(z, params->l, params->gamma1 - params->beta))
+        if (mldsa_norm_vector(y, params->l, params->gamma1 - params->beta))
             continue;
 
         for (i = 0; i < params->k; ++i) {
-            mldsa_poly_mul(&cs[i], &challenge, &s2[i]);
-            mldsa_poly_sub(&r0[i], &w0[i], &cs[i]);
-            mldsa_poly_center(&r0[i]);
-            mldsa_poly_mul(&ct0[i], &challenge, &t0[i]);
+            size_t s2_offset = 128 + (params->l + i) * mldsa_poly_eta_bytes(params);
+            mldsa_poly_unpack_eta(&low, secret_key + s2_offset, params);
+            mldsa_poly_mul(&temp, &challenge, &low);
+            mldsa_poly_sub(&w[i], &w[i], &temp);
+            mldsa_poly_center(&w[i]);
         }
-        if (mldsa_norm_vector(ct0, params->k, params->gamma2) ||
-            mldsa_norm_vector(r0, params->k, params->gamma2 - params->beta))
+        if (mldsa_norm_vector(w, params->k, params->gamma2 - params->beta))
             continue;
 
         for (i = 0; i < params->k; ++i) {
-            mldsa_poly_add(&temp, &r0[i], &ct0[i]);
-            mldsa_poly_center(&temp);
-            mldsa_poly_make_hint(&hints[i], &temp, &hints[i], params);
+            size_t t0_offset = 128 +
+                (params->l + params->k) * mldsa_poly_eta_bytes(params) + i * 416;
+            mldsa_poly_unpack_t0(&low, secret_key + t0_offset);
+            mldsa_poly_mul(&temp, &challenge, &low);
+            if (mldsa_poly_chknorm(&temp, params->gamma2))
+                break;
+            mldsa_poly_add(&low, &w[i], &temp);
+            mldsa_poly_center(&low);
+            mldsa_poly_make_hint(&hints[i], &low, &hints[i], params);
         }
+        if (i != params->k)
+            continue;
 
         packed_length = 0;
         for (i = 0; i < params->k; ++i)
@@ -536,7 +548,7 @@ mldsa_status mldsa_sign(
         memcpy(signature, challenge_seed, params->ctilde_bytes);
         offset = params->ctilde_bytes;
         for (i = 0; i < params->l; ++i) {
-            mldsa_poly_pack_z(signature + offset, &z[i], params);
+            mldsa_poly_pack_z(signature + offset, &y[i], params);
             offset += mldsa_poly_z_bytes(params);
         }
         mldsa_pack_hint(signature + offset, hints, params);
@@ -546,15 +558,8 @@ mldsa_status mldsa_sign(
         mldsa_secure_zero(hash_input, sizeof(hash_input));
         mldsa_secure_zero(challenge_seed, sizeof(challenge_seed));
         mldsa_secure_zero(s1, sizeof(s1));
-        mldsa_secure_zero(s2, sizeof(s2));
-        mldsa_secure_zero(t0, sizeof(t0));
-        mldsa_secure_zero(w0, sizeof(w0));
         mldsa_secure_zero(y, sizeof(y));
-        mldsa_secure_zero(z, sizeof(z));
         mldsa_secure_zero(w, sizeof(w));
-        mldsa_secure_zero(cs, sizeof(cs));
-        mldsa_secure_zero(ct0, sizeof(ct0));
-        mldsa_secure_zero(r0, sizeof(r0));
         mldsa_secure_zero(hints, sizeof(hints));
         mldsa_secure_zero(&challenge, sizeof(challenge));
         mldsa_secure_zero(&temp, sizeof(temp));
@@ -568,15 +573,8 @@ mldsa_status mldsa_sign(
     mldsa_secure_zero(hash_input, sizeof(hash_input));
     mldsa_secure_zero(challenge_seed, sizeof(challenge_seed));
     mldsa_secure_zero(s1, sizeof(s1));
-    mldsa_secure_zero(s2, sizeof(s2));
-    mldsa_secure_zero(t0, sizeof(t0));
-    mldsa_secure_zero(w0, sizeof(w0));
     mldsa_secure_zero(y, sizeof(y));
-    mldsa_secure_zero(z, sizeof(z));
     mldsa_secure_zero(w, sizeof(w));
-    mldsa_secure_zero(cs, sizeof(cs));
-    mldsa_secure_zero(ct0, sizeof(ct0));
-    mldsa_secure_zero(r0, sizeof(r0));
     mldsa_secure_zero(hints, sizeof(hints));
     mldsa_secure_zero(&challenge, sizeof(challenge));
     mldsa_secure_zero(&temp, sizeof(temp));
@@ -586,8 +584,6 @@ mldsa_status mldsa_sign(
 
 invalid_key:
     mldsa_secure_zero(s1, sizeof(s1));
-    mldsa_secure_zero(s2, sizeof(s2));
-    mldsa_secure_zero(t0, sizeof(t0));
     return MLDSA_ERROR_INVALID_KEY;
 }
 
