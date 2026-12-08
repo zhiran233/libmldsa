@@ -369,6 +369,7 @@ mldsa_status mldsa_keygen(
     mldsa_shake_finalize(&ctx);
     mldsa_shake_squeeze(&ctx, expanded, sizeof(expanded));
     mldsa_shake_clear(&ctx);
+    mldsa_secure_zero(keygen_input, sizeof(keygen_input));
 
     for (i = 0; i < params->l; ++i)
         mldsa_sample_eta(&s1[i], rhoprime, (uint16_t)i, params);

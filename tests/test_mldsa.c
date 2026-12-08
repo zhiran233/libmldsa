@@ -25,9 +25,9 @@ static const uint8_t seed87[32] = {
 };
 
 static const uint8_t expected_pk_hash[3][32] = {
-    {0xa4, 0x11, 0x9c, 0x1f, 0x21, 0x32, 0x36, 0x59, 0xad, 0xce, 0xfd, 0xcc, 0xb0, 0x5f, 0x21, 0xd0, 0xa3, 0x52, 0xb6, 0x04, 0x41, 0xb5, 0xfe, 0x4c, 0x24, 0xbc, 0x1f, 0x9b, 0x7f, 0x47, 0x86, 0x5a},
-    {0x49, 0x18, 0x12, 0x56, 0x84, 0x5b, 0xe5, 0xf7, 0x18, 0x01, 0x9d, 0x64, 0x43, 0x01, 0x82, 0xe0, 0x7d, 0x88, 0x56, 0x1f, 0xb2, 0xf7, 0x8e, 0x85, 0x51, 0xd4, 0x5a, 0xf8, 0x25, 0x7d, 0xce, 0xf7},
-    {0x98, 0x91, 0x04, 0x2b, 0x44, 0xc0, 0x86, 0xe8, 0xd0, 0xe0, 0x57, 0x29, 0x36, 0x56, 0x94, 0x94, 0x7e, 0xae, 0x82, 0xb7, 0xeb, 0xbd, 0xed, 0xf9, 0x97, 0x26, 0xa5, 0x7b, 0xb2, 0x08, 0xe4, 0xb5}
+    {0x00, 0xef, 0xb0, 0x27, 0x65, 0xa6, 0xa1, 0xd4, 0x64, 0xdf, 0xec, 0x9b, 0x9c, 0x38, 0x9f, 0x02, 0xf4, 0x15, 0x9a, 0x63, 0x03, 0x1c, 0xda, 0x53, 0xc0, 0xb0, 0x1d, 0x57, 0xd9, 0x15, 0x5e, 0x70},
+    {0xe9, 0x60, 0x12, 0x75, 0xdf, 0x93, 0xb2, 0xd3, 0x80, 0x79, 0x52, 0x7c, 0xf0, 0x1a, 0xaa, 0xb5, 0xdf, 0x0e, 0x7d, 0x99, 0xc4, 0x30, 0x66, 0x9a, 0x85, 0x6a, 0x87, 0x8b, 0xd3, 0x1c, 0xea, 0x35},
+    {0x36, 0x34, 0x3d, 0xed, 0x9e, 0x74, 0x87, 0x51, 0x83, 0x12, 0x6e, 0x67, 0xb1, 0x20, 0x18, 0xb3, 0xec, 0x15, 0xc2, 0xb3, 0xe9, 0x44, 0x3a, 0xa7, 0x61, 0xb5, 0xc1, 0xb2, 0x40, 0x9c, 0xee, 0xd5}
 };
 
 static const uint8_t expected_sk_hash[3][32] = {
@@ -59,59 +59,77 @@ static int test_parameter_set(size_t index)
     size_t public_key_length = mldsa_public_key_size(parameter_set);
     size_t secret_key_length = mldsa_secret_key_size(parameter_set);
     size_t signature_length = 0;
-    size_t i;
 
     memcpy(seed, seeds[index], sizeof(seed));
 
+    if (mldsa_keygen(parameter_set, seed, public_key, public_key_length - 1,
+            secret_key, secret_key_length) != MLDSA_ERROR_BUFFER_TOO_SMALL)
+        return 1;
     if (mldsa_keygen(parameter_set, seed, public_key, sizeof(public_key),
             secret_key, sizeof(secret_key)) != MLDSA_OK)
-        return 1;
+        return 2;
     mldsa_hash(digest, sizeof(digest), public_key, public_key_length);
     if (memcmp(digest, expected_pk_hash[index], sizeof(digest)))
-        return 2;
+        return 3;
     mldsa_hash(digest, sizeof(digest), secret_key, secret_key_length);
     if (memcmp(digest, expected_sk_hash[index], sizeof(digest)))
-        return 3;
+        return 4;
+    signature_length = 7;
+    if (mldsa_sign(parameter_set, secret_key, secret_key_length, message, sizeof(message),
+            NULL, 0, randomness, signature, mldsa_signature_size(parameter_set) - 1,
+            &signature_length) != MLDSA_ERROR_BUFFER_TOO_SMALL || signature_length != 0)
+        return 5;
     if (mldsa_sign(parameter_set, secret_key, secret_key_length, message, sizeof(message),
             NULL, 0, randomness, signature, sizeof(signature),
             &signature_length) != MLDSA_OK)
-        return 4;
+        return 6;
     if (signature_length != mldsa_signature_size(parameter_set))
-        return 5;
+        return 7;
     mldsa_hash(digest, sizeof(digest), signature, signature_length);
     if (memcmp(digest, expected_sig_hash[index], sizeof(digest)))
-        return 6;
+        return 8;
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             NULL, 0, signature, signature_length) != MLDSA_OK)
-        return 7;
+        return 9;
+    if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
+            NULL, 0, signature, signature_length - 1) != MLDSA_ERROR_INVALID_SIGNATURE)
+        return 10;
 
     message[0] ^= 1;
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             NULL, 0, signature, signature_length) != MLDSA_ERROR_INVALID_SIGNATURE)
-        return 8;
+        return 11;
     message[0] ^= 1;
     if (mldsa_sign(parameter_set, secret_key, secret_key_length, message, sizeof(message),
             context, sizeof(context), randomness, signature, sizeof(signature),
             &signature_length) != MLDSA_OK)
-        return 9;
+        return 12;
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             context, sizeof(context), signature, signature_length) != MLDSA_OK)
-        return 10;
+        return 13;
     context[0] ^= 1;
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             context, sizeof(context), signature, signature_length) != MLDSA_ERROR_INVALID_SIGNATURE)
-        return 11;
+        return 14;
 
     signature[signature_length - 1] ^= 1;
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             context, sizeof(context), signature, signature_length) != MLDSA_ERROR_INVALID_SIGNATURE)
-        return 12;
+        return 15;
 
     memset(secret_key, 0, secret_key_length);
     if (mldsa_sign(parameter_set, secret_key, secret_key_length, message, sizeof(message),
             context, sizeof(context), randomness, signature, sizeof(signature),
             &signature_length) != MLDSA_ERROR_INVALID_KEY)
-        return 13;
+        return 16;
+    if (mldsa_public_key_size(0) || mldsa_secret_key_size(0) || mldsa_signature_size(0))
+        return 17;
+    if (mldsa_keygen(0, seed, public_key, sizeof(public_key), secret_key, sizeof(secret_key)) !=
+            MLDSA_ERROR_INVALID_ARGUMENT)
+        return 18;
+    if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
+            context, 256, signature, signature_length) != MLDSA_ERROR_INVALID_ARGUMENT)
+        return 19;
 
     return 0;
 }
