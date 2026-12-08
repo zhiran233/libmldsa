@@ -56,4 +56,10 @@ if(MLDSA_BUILD_TESTS)
     target_include_directories(mldsa_test_codec PRIVATE src)
     target_link_libraries(mldsa_test_codec PRIVATE libmldsa::mldsa)
     add_test(NAME mldsa.codec COMMAND mldsa_test_codec)
+
+    add_executable(mldsa_test_mldsa
+        tests/test_mldsa.c
+    )
+    target_link_libraries(mldsa_test_mldsa PRIVATE libmldsa::mldsa)
+    add_test(NAME mldsa.mldsa COMMAND mldsa_test_mldsa)
 endif()

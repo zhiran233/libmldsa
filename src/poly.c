@@ -163,7 +163,7 @@ void mldsa_poly_decompose(mldsa_poly *high, mldsa_poly *low, const mldsa_poly *i
 
     for (i = 0; i < MLDSA_N; ++i) {
         value = mldsa_freeze(input->coeffs[i]);
-        upper = (value + (int32_t)params->gamma2) / alpha;
+        upper = (value + (int32_t)params->gamma2 - 1) / alpha;
         if (upper > maximum)
             upper = 0;
         high->coeffs[i] = upper;
@@ -216,6 +216,8 @@ int mldsa_poly_chknorm(const mldsa_poly *poly, uint32_t bound)
 
     for (i = 0; i < MLDSA_N; ++i) {
         value = poly->coeffs[i];
+        if (value > MLDSA_Q / 2)
+            value -= MLDSA_Q;
         if (value < 0)
             value = -value;
         if ((uint32_t)value >= bound)
