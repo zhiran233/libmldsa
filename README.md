@@ -54,22 +54,3 @@ The project requires CMake 3.16 or later and an ISO C99 compiler.
     $ ctest --test-dir build --output-on-failure
 
 To omit test executables, configure with `-DMLDSA_BUILD_TESTS=OFF`.
-
-API and usage
--------------
-
-Include `libmldsa.h` from `include/`. Parameter-set identifiers are `44`, `65`,
-and `87`. Size functions return the corresponding FIPS 204 encoding size, or
-zero for an unsupported identifier.
-
-`mldsa_keygen` takes a caller-provided 32-byte seed. `mldsa_sign` takes a
-caller-provided 32-byte randomness value; use fresh output from a
-cryptographically secure random source and do not reuse it. The library does
-not select or implement an entropy source.
-
-Signing and verification accept an optional context of at most 255 bytes. Pass
-`NULL` for an empty message or context; otherwise provide valid buffers.
-Operations write to caller-provided output buffers, whose capacities must meet
-the corresponding size requirements. Status is returned as `mldsa_status`;
-verification reports `MLDSA_ERROR_INVALID_SIGNATURE` for malformed or
-non-verifying signatures.
