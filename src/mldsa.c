@@ -447,9 +447,8 @@ mldsa_status mldsa_sign(
     const mldsa_params *params = mldsa_params_get(parameter_set);
     uint8_t rhoprime[64];
     uint8_t mu[64];
-    uint8_t hash_input[64 + 8 * 192];
     uint8_t challenge_seed[64];
-    uint8_t packed_w1[8 * 192];
+    uint8_t packed_w1[192];
     const uint8_t *rho;
     const uint8_t *key;
     const uint8_t *tr;
@@ -460,6 +459,7 @@ mldsa_status mldsa_sign(
     mldsa_poly challenge;
     mldsa_poly temp;
     mldsa_poly low;
+    mldsa_shake_ctx hash_ctx;
     size_t offset;
     size_t i;
     size_t j;
@@ -488,10 +488,13 @@ mldsa_status mldsa_sign(
         goto invalid_key;
 
     mldsa_hash_mu(mu, tr, context, context_length, message, message_length);
-    memcpy(hash_input, key, 32);
-    memcpy(hash_input + 32, randomness, 32);
-    memcpy(hash_input + 64, mu, 64);
-    mldsa_hash(rhoprime, sizeof(rhoprime), hash_input, 128);
+    mldsa_shake256_init(&hash_ctx);
+    mldsa_shake_absorb(&hash_ctx, key, 32);
+    mldsa_shake_absorb(&hash_ctx, randomness, 32);
+    mldsa_shake_absorb(&hash_ctx, mu, sizeof(mu));
+    mldsa_shake_finalize(&hash_ctx);
+    mldsa_shake_squeeze(&hash_ctx, rhoprime, sizeof(rhoprime));
+    mldsa_shake_clear(&hash_ctx);
 
     max_attempts = 65536U / params->l;
     for (attempt = 0; attempt < max_attempts; ++attempt) {
@@ -502,14 +505,16 @@ mldsa_status mldsa_sign(
         for (i = 0; i < params->k; ++i)
             mldsa_poly_decompose(&hints[i], &w[i], &w[i], params);
 
-        offset = 0;
+        mldsa_shake256_init(&hash_ctx);
+        mldsa_shake_absorb(&hash_ctx, mu, sizeof(mu));
         for (i = 0; i < params->k; ++i) {
-            mldsa_poly_pack_w1(packed_w1 + offset, &hints[i], params);
-            offset += params->gamma2 == 95232 ? 192 : 128;
+            size_t packed_w1_length = params->gamma2 == 95232 ? 192 : 128;
+            mldsa_poly_pack_w1(packed_w1, &hints[i], params);
+            mldsa_shake_absorb(&hash_ctx, packed_w1, packed_w1_length);
         }
-        memcpy(hash_input, mu, 64);
-        memcpy(hash_input + 64, packed_w1, offset);
-        mldsa_hash(challenge_seed, params->ctilde_bytes, hash_input, 64 + offset);
+        mldsa_shake_finalize(&hash_ctx);
+        mldsa_shake_squeeze(&hash_ctx, challenge_seed, params->ctilde_bytes);
+        mldsa_shake_clear(&hash_ctx);
         mldsa_sample_in_ball(&challenge, challenge_seed, params);
         mldsa_poly_reduce(&challenge);
         mldsa_poly_ntt(&challenge);
@@ -563,7 +568,6 @@ mldsa_status mldsa_sign(
         *signature_length = params->signature_bytes;
         mldsa_secure_zero(rhoprime, sizeof(rhoprime));
         mldsa_secure_zero(mu, sizeof(mu));
-        mldsa_secure_zero(hash_input, sizeof(hash_input));
         mldsa_secure_zero(challenge_seed, sizeof(challenge_seed));
         mldsa_secure_zero(s1, sizeof(s1));
         mldsa_secure_zero(y, sizeof(y));
@@ -578,7 +582,6 @@ mldsa_status mldsa_sign(
 
     mldsa_secure_zero(rhoprime, sizeof(rhoprime));
     mldsa_secure_zero(mu, sizeof(mu));
-    mldsa_secure_zero(hash_input, sizeof(hash_input));
     mldsa_secure_zero(challenge_seed, sizeof(challenge_seed));
     mldsa_secure_zero(s1, sizeof(s1));
     mldsa_secure_zero(y, sizeof(y));
