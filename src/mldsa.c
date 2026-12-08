@@ -41,7 +41,7 @@ static void mldsa_sample_eta(mldsa_poly *poly, const uint8_t seed[64], uint16_t 
     mldsa_shake_ctx ctx;
     uint8_t byte;
     uint8_t value;
-    uint8_t max = params->eta == 2 ? 4 : 8;
+    uint8_t max = params->eta == 2 ? 14 : 8;
     int32_t coefficient;
     size_t count = 0;
 
@@ -54,12 +54,12 @@ static void mldsa_sample_eta(mldsa_poly *poly, const uint8_t seed[64], uint16_t 
         mldsa_shake_squeeze(&ctx, &byte, 1);
         value = byte & 15;
         if (value <= max) {
-            coefficient = (int32_t)params->eta - value;
+            coefficient = params->eta == 2 ? 2 - value % 5 : 4 - value;
             poly->coeffs[count++] = coefficient;
         }
         value = byte >> 4;
         if (value <= max && count < MLDSA_N) {
-            coefficient = (int32_t)params->eta - value;
+            coefficient = params->eta == 2 ? 2 - value % 5 : 4 - value;
             poly->coeffs[count++] = coefficient;
         }
     }
@@ -95,8 +95,8 @@ static void mldsa_sample_in_ball(mldsa_poly *poly, const uint8_t *seed, const ml
     mldsa_shake256_init(&ctx);
     mldsa_shake_absorb(&ctx, seed, params->ctilde_bytes);
     mldsa_shake_finalize(&ctx);
-    mldsa_shake_squeeze(&ctx, signs, (params->tau + 7) / 8);
-    for (i = 0; i < (params->tau + 7) / 8; ++i)
+    mldsa_shake_squeeze(&ctx, signs, sizeof(signs));
+    for (i = 0; i < sizeof(signs); ++i)
         sign_bits |= (uint64_t)signs[i] << (8 * i);
 
     for (i = MLDSA_N - params->tau; i < MLDSA_N; ++i) {
@@ -135,7 +135,6 @@ static void mldsa_matrix_vector(
         memset(&sum, 0, sizeof(sum));
         for (column = 0; column < params->l; ++column) {
             mldsa_sample_uniform(&matrix_poly, rho, (uint8_t)row, (uint8_t)column);
-            mldsa_poly_ntt(&matrix_poly);
             mldsa_poly_pointwise(&product, &matrix_poly, &vector_ntt[column]);
             mldsa_poly_add(&sum, &sum, &product);
         }

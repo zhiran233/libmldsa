@@ -56,6 +56,43 @@ static int test_negacyclic_product(void)
     return 0;
 }
 
+static int test_random_negacyclic_product(void)
+{
+    mldsa_poly left;
+    mldsa_poly right;
+    mldsa_poly product;
+    uint32_t state = 0x6d2b79f5;
+    int64_t expected[MLDSA_N] = {0};
+    size_t i;
+    size_t j;
+    size_t index;
+
+    for (i = 0; i < MLDSA_N; ++i) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        left.coeffs[i] = (int32_t)(state % MLDSA_Q);
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        right.coeffs[i] = (int32_t)(state % MLDSA_Q);
+    }
+
+    for (i = 0; i < MLDSA_N; ++i)
+        for (j = 0; j < MLDSA_N; ++j) {
+            index = i + j;
+            expected[index & 255] += (index < MLDSA_N ? 1 : -1) *
+                (int64_t)left.coeffs[i] * right.coeffs[j];
+        }
+
+    mldsa_poly_mul(&product, &left, &right);
+    for (i = 0; i < MLDSA_N; ++i)
+        if (product.coeffs[i] != mldsa_freeze(expected[i]))
+            return 1;
+
+    return 0;
+}
+
 static int test_parameter_sets(void)
 {
     const mldsa_params *p44 = mldsa_params_get(44);
@@ -75,5 +112,7 @@ int main(void)
         return 1;
     if (test_negacyclic_product())
         return 2;
-    return test_parameter_sets() ? 3 : 0;
+    if (test_random_negacyclic_product())
+        return 3;
+    return test_parameter_sets() ? 4 : 0;
 }
