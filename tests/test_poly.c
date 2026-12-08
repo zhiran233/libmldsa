@@ -1,0 +1,79 @@
+#include <stdint.h>
+
+#include "internal.h"
+
+static int test_ntt_roundtrip(void)
+{
+    mldsa_poly poly;
+    size_t i;
+
+    for (i = 0; i < MLDSA_N; ++i)
+        poly.coeffs[i] = (int32_t)((i * 193 + i * i * 7) % MLDSA_Q);
+
+    mldsa_poly_ntt(&poly);
+    mldsa_poly_invntt(&poly);
+
+    for (i = 0; i < MLDSA_N; ++i)
+        if (poly.coeffs[i] != (int32_t)((i * 193 + i * i * 7) % MLDSA_Q))
+            return 1;
+
+    return 0;
+}
+
+static int test_negacyclic_product(void)
+{
+    mldsa_poly left;
+    mldsa_poly right;
+    mldsa_poly product;
+    int64_t expected[MLDSA_N] = {0};
+    size_t i;
+    size_t j;
+    size_t index;
+
+    for (i = 0; i < MLDSA_N; ++i) {
+        left.coeffs[i] = (int32_t)(i % 7);
+        right.coeffs[i] = (int32_t)(i % 5);
+    }
+
+    for (i = 0; i < MLDSA_N; ++i)
+        for (j = 0; j < MLDSA_N; ++j) {
+            index = i + j;
+            if (index >= MLDSA_N)
+                expected[index - MLDSA_N] -= (int64_t)left.coeffs[i] * right.coeffs[j];
+            else
+                expected[index] += (int64_t)left.coeffs[i] * right.coeffs[j];
+        }
+
+    mldsa_poly_ntt(&left);
+    mldsa_poly_ntt(&right);
+    mldsa_poly_pointwise(&product, &left, &right);
+    mldsa_poly_invntt(&product);
+
+    for (i = 0; i < MLDSA_N; ++i)
+        if (product.coeffs[i] != mldsa_freeze(expected[i]))
+            return 1;
+
+    return 0;
+}
+
+static int test_parameter_sets(void)
+{
+    const mldsa_params *p44 = mldsa_params_get(44);
+    const mldsa_params *p65 = mldsa_params_get(65);
+    const mldsa_params *p87 = mldsa_params_get(87);
+
+    return !p44 || !p65 || !p87 ||
+        p44->public_key_bytes != 1312 || p44->secret_key_bytes != 2560 || p44->signature_bytes != 2420 ||
+        p65->public_key_bytes != 1952 || p65->secret_key_bytes != 4032 || p65->signature_bytes != 3309 ||
+        p87->public_key_bytes != 2592 || p87->secret_key_bytes != 4896 || p87->signature_bytes != 4627 ||
+        mldsa_params_get(0) != NULL;
+}
+
+int main(void)
+{
+    if (test_ntt_roundtrip())
+        return 1;
+    if (test_negacyclic_product())
+        return 2;
+    return test_parameter_sets() ? 3 : 0;
+}

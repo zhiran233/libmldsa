@@ -10,7 +10,10 @@ option(MLDSA_BUILD_TESTS "Build libmldsa tests" ON)
 
 add_library(mldsa STATIC
     src/common.c
+    src/codec.c
     src/libmldsa.c
+    src/params.c
+    src/poly.c
     src/shake.c
 )
 
@@ -38,4 +41,18 @@ if(MLDSA_BUILD_TESTS)
     target_include_directories(mldsa_test_shake PRIVATE src)
     target_link_libraries(mldsa_test_shake PRIVATE libmldsa::mldsa)
     add_test(NAME mldsa.shake COMMAND mldsa_test_shake)
+
+    add_executable(mldsa_test_poly
+        tests/test_poly.c
+    )
+    target_include_directories(mldsa_test_poly PRIVATE src)
+    target_link_libraries(mldsa_test_poly PRIVATE libmldsa::mldsa)
+    add_test(NAME mldsa.poly COMMAND mldsa_test_poly)
+
+    add_executable(mldsa_test_codec
+        tests/test_codec.c
+    )
+    target_include_directories(mldsa_test_codec PRIVATE src)
+    target_link_libraries(mldsa_test_codec PRIVATE libmldsa::mldsa)
+    add_test(NAME mldsa.codec COMMAND mldsa_test_codec)
 endif()
