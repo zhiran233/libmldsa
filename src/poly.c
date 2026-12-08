@@ -41,6 +41,17 @@ int32_t mldsa_freeze(int64_t value)
     return (int32_t)(value < 0 ? value + MLDSA_Q : value);
 }
 
+static int32_t mldsa_reduce_product(uint64_t product)
+{
+    uint64_t value;
+
+    value = (product & 0x7fffff) + (product >> 23) * 8191;
+    value = (value & 0x7fffff) + (value >> 23) * 8191;
+    value = (value & 0x7fffff) + (value >> 23) * 8191;
+    value -= (uint64_t)MLDSA_Q & (UINT64_C(0) - (uint64_t)(value >= MLDSA_Q));
+    return (int32_t)value;
+}
+
 void mldsa_poly_ntt(mldsa_poly *poly)
 {
     size_t length;
@@ -55,7 +66,7 @@ void mldsa_poly_ntt(mldsa_poly *poly)
         for (start = 0; start < MLDSA_N; start += 2 * length) {
             zeta = mldsa_zetas[k++];
             for (j = start; j < start + length; ++j) {
-                product = mldsa_freeze((int64_t)zeta * poly->coeffs[j + length]);
+                product = mldsa_reduce_product((uint64_t)zeta * (uint32_t)poly->coeffs[j + length]);
                 value = poly->coeffs[j];
                 poly->coeffs[j] = value + product;
                 if (poly->coeffs[j] >= MLDSA_Q)
@@ -89,14 +100,15 @@ void mldsa_poly_invntt(mldsa_poly *poly)
                 if (sum >= MLDSA_Q)
                     sum -= MLDSA_Q;
                 poly->coeffs[j] = sum;
-                poly->coeffs[j + length] =
-                    mldsa_freeze((int64_t)zeta * (left - right));
+                sum = left - right;
+                sum += (int32_t)((0U - (uint32_t)(sum < 0)) & MLDSA_Q);
+                poly->coeffs[j + length] = mldsa_reduce_product((uint64_t)zeta * (uint32_t)sum);
             }
         }
     }
 
     for (j = 0; j < MLDSA_N; ++j)
-        poly->coeffs[j] = (int32_t)((uint64_t)poly->coeffs[j] * 8347681 % MLDSA_Q);
+        poly->coeffs[j] = mldsa_reduce_product((uint64_t)poly->coeffs[j] * 8347681);
 }
 
 void mldsa_poly_add(mldsa_poly *result, const mldsa_poly *left, const mldsa_poly *right)
@@ -120,8 +132,8 @@ void mldsa_poly_pointwise(mldsa_poly *result, const mldsa_poly *left, const mlds
     size_t i;
 
     for (i = 0; i < MLDSA_N; ++i)
-        result->coeffs[i] =
-            mldsa_freeze((int64_t)left->coeffs[i] * right->coeffs[i]);
+        result->coeffs[i] = mldsa_reduce_product(
+            (uint64_t)(uint32_t)left->coeffs[i] * (uint32_t)right->coeffs[i]);
 }
 
 void mldsa_poly_reduce(mldsa_poly *poly)

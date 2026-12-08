@@ -93,6 +93,43 @@ static int test_random_negacyclic_product(void)
     return 0;
 }
 
+static int test_pointwise_product_boundary(void)
+{
+    mldsa_poly left;
+    mldsa_poly right;
+    mldsa_poly product;
+    uint32_t state = 0x243f6a88;
+    size_t i;
+
+    for (i = 0; i < MLDSA_N; ++i) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        left.coeffs[i] = (int32_t)(state % MLDSA_Q);
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        right.coeffs[i] = (int32_t)(state % MLDSA_Q);
+    }
+
+    mldsa_poly_pointwise(&product, &left, &right);
+
+    for (i = 0; i < MLDSA_N; ++i)
+        if (product.coeffs[i] != mldsa_freeze((int64_t)left.coeffs[i] * right.coeffs[i]))
+            return 1;
+
+    for (i = 0; i < MLDSA_N; ++i) {
+        left.coeffs[i] = MLDSA_Q - 1;
+        right.coeffs[i] = MLDSA_Q - 1;
+    }
+    mldsa_poly_pointwise(&product, &left, &right);
+    for (i = 0; i < MLDSA_N; ++i)
+        if (product.coeffs[i] != 1)
+            return 2;
+
+    return 0;
+}
+
 static int test_pretransformed_left_product(void)
 {
     mldsa_poly left;
@@ -148,7 +185,9 @@ int main(void)
         return 2;
     if (test_random_negacyclic_product())
         return 3;
-    if (test_pretransformed_left_product())
+    if (test_pointwise_product_boundary())
         return 4;
-    return test_parameter_sets() ? 5 : 0;
+    if (test_pretransformed_left_product())
+        return 5;
+    return test_parameter_sets() ? 6 : 0;
 }
