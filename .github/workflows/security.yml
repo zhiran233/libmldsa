@@ -1,0 +1,63 @@
+name: Security checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sanitizers:
+    name: ASan and UBSan / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Configure sanitizer build
+        run: >-
+          cmake -S . -B build
+          -DMLDSA_BUILD_TESTS=ON
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=clang
+          "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -Wall -Wextra -Werror -pedantic"
+          "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
+
+      - name: Build
+        run: cmake --build build --config Debug --parallel 2
+
+      - name: Test with sanitizers
+        run: ctest --test-dir build --build-config Debug --output-on-failure
+
+  windows-hardening:
+    name: MSVC hardening / Windows
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Configure hardened build
+        run: >-
+          cmake -S . -B build
+          -DMLDSA_BUILD_TESTS=ON
+          -DCMAKE_BUILD_TYPE=Debug
+          "-DCMAKE_C_FLAGS=/sdl /GS /guard:cf"
+          "-DCMAKE_EXE_LINKER_FLAGS=/guard:cf"
+
+      - name: Build
+        run: cmake --build build --config Debug --parallel 2
+
+      - name: Test hardened build
+        run: ctest --test-dir build --build-config Debug --output-on-failure
