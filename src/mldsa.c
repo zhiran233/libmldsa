@@ -15,9 +15,10 @@ static void mldsa_absorb_u16(mldsa_shake_ctx *ctx, uint16_t value)
 static void mldsa_sample_uniform(mldsa_poly *poly, const uint8_t rho[32], uint8_t row, uint8_t column)
 {
     mldsa_shake_ctx ctx;
-    uint8_t bytes[3];
+    uint8_t bytes[24];
     uint32_t candidate;
     size_t count = 0;
+    size_t i;
 
     mldsa_shake128_init(&ctx);
     mldsa_shake_absorb(&ctx, rho, 32);
@@ -27,10 +28,12 @@ static void mldsa_sample_uniform(mldsa_poly *poly, const uint8_t rho[32], uint8_
 
     while (count < MLDSA_N) {
         mldsa_shake_squeeze(&ctx, bytes, sizeof(bytes));
-        candidate = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
-            (((uint32_t)bytes[2] & 0x7f) << 16);
-        if (candidate < MLDSA_Q)
-            poly->coeffs[count++] = (int32_t)candidate;
+        for (i = 0; i < sizeof(bytes) && count < MLDSA_N; i += 3) {
+            candidate = (uint32_t)bytes[i] | ((uint32_t)bytes[i + 1] << 8) |
+                (((uint32_t)bytes[i + 2] & 0x7f) << 16);
+            if (candidate < MLDSA_Q)
+                poly->coeffs[count++] = (int32_t)candidate;
+        }
     }
 
     mldsa_shake_clear(&ctx);
@@ -39,11 +42,12 @@ static void mldsa_sample_uniform(mldsa_poly *poly, const uint8_t rho[32], uint8_
 static void mldsa_sample_eta(mldsa_poly *poly, const uint8_t seed[64], uint16_t nonce, const mldsa_params *params)
 {
     mldsa_shake_ctx ctx;
-    uint8_t byte;
+    uint8_t bytes[32];
     uint8_t value;
     uint8_t max = params->eta == 2 ? 14 : 8;
     int32_t coefficient;
     size_t count = 0;
+    size_t i;
 
     mldsa_shake256_init(&ctx);
     mldsa_shake_absorb(&ctx, seed, 64);
@@ -51,16 +55,18 @@ static void mldsa_sample_eta(mldsa_poly *poly, const uint8_t seed[64], uint16_t 
     mldsa_shake_finalize(&ctx);
 
     while (count < MLDSA_N) {
-        mldsa_shake_squeeze(&ctx, &byte, 1);
-        value = byte & 15;
-        if (value <= max) {
-            coefficient = params->eta == 2 ? 2 - value % 5 : 4 - value;
-            poly->coeffs[count++] = coefficient;
-        }
-        value = byte >> 4;
-        if (value <= max && count < MLDSA_N) {
-            coefficient = params->eta == 2 ? 2 - value % 5 : 4 - value;
-            poly->coeffs[count++] = coefficient;
+        mldsa_shake_squeeze(&ctx, bytes, sizeof(bytes));
+        for (i = 0; i < sizeof(bytes) && count < MLDSA_N; ++i) {
+            value = bytes[i] & 15;
+            if (value <= max) {
+                coefficient = params->eta == 2 ? 2 - value % 5 : 4 - value;
+                poly->coeffs[count++] = coefficient;
+            }
+            value = bytes[i] >> 4;
+            if (value <= max && count < MLDSA_N) {
+                coefficient = params->eta == 2 ? 2 - value % 5 : 4 - value;
+                poly->coeffs[count++] = coefficient;
+            }
         }
     }
 
@@ -505,9 +511,11 @@ mldsa_status mldsa_sign(
         memcpy(hash_input + 64, packed_w1, offset);
         mldsa_hash(challenge_seed, params->ctilde_bytes, hash_input, 64 + offset);
         mldsa_sample_in_ball(&challenge, challenge_seed, params);
+        mldsa_poly_reduce(&challenge);
+        mldsa_poly_ntt(&challenge);
 
         for (i = 0; i < params->l; ++i) {
-            mldsa_poly_mul(&temp, &challenge, &s1[i]);
+            mldsa_poly_mul_ntt_left(&temp, &challenge, &s1[i]);
             mldsa_poly_add(&y[i], &y[i], &temp);
             mldsa_poly_center(&y[i]);
         }
@@ -517,7 +525,7 @@ mldsa_status mldsa_sign(
         for (i = 0; i < params->k; ++i) {
             size_t s2_offset = 128 + (params->l + i) * mldsa_poly_eta_bytes(params);
             mldsa_poly_unpack_eta(&low, secret_key + s2_offset, params);
-            mldsa_poly_mul(&temp, &challenge, &low);
+            mldsa_poly_mul_ntt_left(&temp, &challenge, &low);
             mldsa_poly_sub(&w[i], &w[i], &temp);
             mldsa_poly_center(&w[i]);
         }
@@ -528,7 +536,7 @@ mldsa_status mldsa_sign(
             size_t t0_offset = 128 +
                 (params->l + params->k) * mldsa_poly_eta_bytes(params) + i * 416;
             mldsa_poly_unpack_t0(&low, secret_key + t0_offset);
-            mldsa_poly_mul(&temp, &challenge, &low);
+            mldsa_poly_mul_ntt_left(&temp, &challenge, &low);
             if (mldsa_poly_chknorm(&temp, params->gamma2))
                 break;
             mldsa_poly_add(&low, &w[i], &temp);
@@ -635,13 +643,15 @@ mldsa_status mldsa_verify(
     mldsa_hash(tr, sizeof(tr), public_key, public_key_length);
     mldsa_hash_mu(mu, tr, context, context_length, message, message_length);
     mldsa_sample_in_ball(&challenge, signature, params);
+    mldsa_poly_reduce(&challenge);
+    mldsa_poly_ntt(&challenge);
     mldsa_matrix_vector(w, public_key, z, params);
 
     for (i = 0; i < params->k; ++i) {
         size_t j;
         for (j = 0; j < MLDSA_N; ++j)
             t1[i].coeffs[j] = mldsa_freeze((int64_t)t1[i].coeffs[j] << 13);
-        mldsa_poly_mul(&product, &challenge, &t1[i]);
+        mldsa_poly_mul_ntt_left(&product, &challenge, &t1[i]);
         mldsa_poly_sub(&w[i], &w[i], &product);
         mldsa_poly_use_hint(&t1[i], &w[i], &hints[i], params);
         mldsa_poly_pack_w1(hash_input + 64 + i * (params->gamma2 == 95232 ? 192 : 128), &t1[i], params);

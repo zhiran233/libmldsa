@@ -93,6 +93,40 @@ static int test_random_negacyclic_product(void)
     return 0;
 }
 
+static int test_pretransformed_left_product(void)
+{
+    mldsa_poly left;
+    mldsa_poly left_ntt;
+    mldsa_poly right;
+    mldsa_poly expected;
+    mldsa_poly actual;
+    uint32_t state = 0x9e3779b9;
+    size_t i;
+
+    for (i = 0; i < MLDSA_N; ++i) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        left.coeffs[i] = (int32_t)(state % 3) - 1;
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        right.coeffs[i] = (int32_t)(state % MLDSA_Q);
+    }
+
+    mldsa_poly_mul(&expected, &left, &right);
+    left_ntt = left;
+    mldsa_poly_reduce(&left_ntt);
+    mldsa_poly_ntt(&left_ntt);
+    mldsa_poly_mul_ntt_left(&actual, &left_ntt, &right);
+
+    for (i = 0; i < MLDSA_N; ++i)
+        if (actual.coeffs[i] != expected.coeffs[i])
+            return 1;
+
+    return 0;
+}
+
 static int test_parameter_sets(void)
 {
     const mldsa_params *p44 = mldsa_params_get(44);
@@ -114,5 +148,7 @@ int main(void)
         return 2;
     if (test_random_negacyclic_product())
         return 3;
-    return test_parameter_sets() ? 4 : 0;
+    if (test_pretransformed_left_product())
+        return 4;
+    return test_parameter_sets() ? 5 : 0;
 }

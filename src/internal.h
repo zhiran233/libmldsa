@@ -60,6 +60,7 @@ void mldsa_poly_make_hint(mldsa_poly *hint, const mldsa_poly *low, const mldsa_p
 void mldsa_poly_use_hint(mldsa_poly *output, const mldsa_poly *input, const mldsa_poly *hint, const mldsa_params *params);
 int mldsa_poly_chknorm(const mldsa_poly *poly, uint32_t bound);
 void mldsa_poly_mul(mldsa_poly *result, const mldsa_poly *left, const mldsa_poly *right);
+void mldsa_poly_mul_ntt_left(mldsa_poly *result, const mldsa_poly *left_ntt, const mldsa_poly *right);
 void mldsa_hash(uint8_t *output, size_t output_length, const uint8_t *input, size_t input_length);
 void mldsa_secure_zero(void *data, size_t length);
 void mldsa_shake_clear(mldsa_shake_ctx *ctx);

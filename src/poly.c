@@ -241,3 +241,14 @@ void mldsa_poly_mul(mldsa_poly *result, const mldsa_poly *left, const mldsa_poly
     mldsa_secure_zero(&a, sizeof(a));
     mldsa_secure_zero(&b, sizeof(b));
 }
+
+void mldsa_poly_mul_ntt_left(mldsa_poly *result, const mldsa_poly *left_ntt, const mldsa_poly *right)
+{
+    mldsa_poly b = *right;
+
+    mldsa_poly_reduce(&b);
+    mldsa_poly_ntt(&b);
+    mldsa_poly_pointwise(result, left_ntt, &b);
+    mldsa_poly_invntt(result);
+    mldsa_secure_zero(&b, sizeof(b));
+}
