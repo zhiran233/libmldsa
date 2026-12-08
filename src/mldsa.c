@@ -41,7 +41,8 @@ static void mldsa_sample_eta(mldsa_poly *poly, const uint8_t seed[64], uint16_t 
     mldsa_shake_ctx ctx;
     uint8_t byte;
     uint8_t value;
-    uint8_t max = (uint8_t)(2 * params->eta);
+    uint8_t max = params->eta == 2 ? 4 : 8;
+    int32_t coefficient;
     size_t count = 0;
 
     mldsa_shake256_init(&ctx);
@@ -52,11 +53,15 @@ static void mldsa_sample_eta(mldsa_poly *poly, const uint8_t seed[64], uint16_t 
     while (count < MLDSA_N) {
         mldsa_shake_squeeze(&ctx, &byte, 1);
         value = byte & 15;
-        if (value <= max)
-            poly->coeffs[count++] = (int32_t)params->eta - value;
+        if (value <= max) {
+            coefficient = params->eta == 2 ? 2 - value : 2 - value % 5;
+            poly->coeffs[count++] = coefficient;
+        }
         value = byte >> 4;
-        if (value <= max && count < MLDSA_N)
-            poly->coeffs[count++] = (int32_t)params->eta - value;
+        if (value <= max && count < MLDSA_N) {
+            coefficient = params->eta == 2 ? 2 - value : 2 - value % 5;
+            poly->coeffs[count++] = coefficient;
+        }
     }
 
     mldsa_shake_clear(&ctx);
@@ -90,8 +95,8 @@ static void mldsa_sample_in_ball(mldsa_poly *poly, const uint8_t *seed, const ml
     mldsa_shake256_init(&ctx);
     mldsa_shake_absorb(&ctx, seed, params->ctilde_bytes);
     mldsa_shake_finalize(&ctx);
-    mldsa_shake_squeeze(&ctx, signs, sizeof(signs));
-    for (i = 0; i < sizeof(signs); ++i)
+    mldsa_shake_squeeze(&ctx, signs, (params->tau + 7) / 8);
+    for (i = 0; i < (params->tau + 7) / 8; ++i)
         sign_bits |= (uint64_t)signs[i] << (8 * i);
 
     for (i = MLDSA_N - params->tau; i < MLDSA_N; ++i) {
@@ -356,10 +361,11 @@ mldsa_status mldsa_keygen(
         return MLDSA_ERROR_BUFFER_TOO_SMALL;
 
     mldsa_shake_ctx ctx;
-    uint8_t keygen_input[34];
+    uint8_t keygen_input[35];
     memcpy(keygen_input, seed, 32);
-    keygen_input[32] = params->k;
-    keygen_input[33] = params->l;
+    keygen_input[32] = 0;
+    keygen_input[33] = params->k;
+    keygen_input[34] = params->l;
     mldsa_shake256_init(&ctx);
     mldsa_shake_absorb(&ctx, keygen_input, sizeof(keygen_input));
     mldsa_shake_finalize(&ctx);
@@ -434,8 +440,10 @@ mldsa_status mldsa_sign(
     mldsa_poly y[7];
     mldsa_poly z[7];
     mldsa_poly w[8];
+    mldsa_poly w1[8];
     mldsa_poly cs[8];
     mldsa_poly ct0[8];
+    mldsa_poly r0[8];
     mldsa_poly hints[8];
     mldsa_poly challenge;
     mldsa_poly temp;
@@ -506,21 +514,22 @@ mldsa_status mldsa_sign(
 
         for (i = 0; i < params->k; ++i) {
             mldsa_poly_mul(&cs[i], &challenge, &s2[i]);
-            mldsa_poly_sub(&temp, &w[i], &cs[i]);
-            mldsa_poly_decompose(&hints[i], &w0[i], &temp, params);
+            mldsa_poly_sub(&r0[i], &w0[i], &cs[i]);
+            mldsa_poly_center(&r0[i]);
             mldsa_poly_mul(&ct0[i], &challenge, &t0[i]);
         }
         if (mldsa_norm_vector(ct0, params->k, params->gamma2) ||
-            mldsa_norm_vector(w0, params->k, params->gamma2 - params->beta))
+            mldsa_norm_vector(r0, params->k, params->gamma2 - params->beta))
             continue;
 
         for (i = 0; i < params->k; ++i) {
             mldsa_poly_sub(&temp, &w[i], &cs[i]);
             mldsa_poly_add(&temp, &temp, &ct0[i]);
+            mldsa_poly_decompose(&w1[i], &low, &temp, params);
             for (j = 0; j < MLDSA_N; ++j)
                 low.coeffs[j] = ct0[i].coeffs[j] > MLDSA_Q / 2 ?
                     MLDSA_Q - ct0[i].coeffs[j] : -ct0[i].coeffs[j];
-            mldsa_poly_make_hint(&hints[i], &low, &temp, params);
+            mldsa_poly_make_hint(&hints[i], &low, &w1[i], params);
         }
 
         packed_length = 0;
@@ -546,11 +555,13 @@ mldsa_status mldsa_sign(
         mldsa_secure_zero(s2, sizeof(s2));
         mldsa_secure_zero(t0, sizeof(t0));
         mldsa_secure_zero(w0, sizeof(w0));
+        mldsa_secure_zero(w1, sizeof(w1));
         mldsa_secure_zero(y, sizeof(y));
         mldsa_secure_zero(z, sizeof(z));
         mldsa_secure_zero(w, sizeof(w));
         mldsa_secure_zero(cs, sizeof(cs));
         mldsa_secure_zero(ct0, sizeof(ct0));
+        mldsa_secure_zero(r0, sizeof(r0));
         mldsa_secure_zero(hints, sizeof(hints));
         mldsa_secure_zero(&challenge, sizeof(challenge));
         mldsa_secure_zero(&temp, sizeof(temp));
@@ -567,11 +578,13 @@ mldsa_status mldsa_sign(
     mldsa_secure_zero(s2, sizeof(s2));
     mldsa_secure_zero(t0, sizeof(t0));
     mldsa_secure_zero(w0, sizeof(w0));
+    mldsa_secure_zero(w1, sizeof(w1));
     mldsa_secure_zero(y, sizeof(y));
     mldsa_secure_zero(z, sizeof(z));
     mldsa_secure_zero(w, sizeof(w));
     mldsa_secure_zero(cs, sizeof(cs));
     mldsa_secure_zero(ct0, sizeof(ct0));
+    mldsa_secure_zero(r0, sizeof(r0));
     mldsa_secure_zero(hints, sizeof(hints));
     mldsa_secure_zero(&challenge, sizeof(challenge));
     mldsa_secure_zero(&temp, sizeof(temp));

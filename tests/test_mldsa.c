@@ -1,5 +1,4 @@
 #include <string.h>
-#include <stdio.h>
 
 #include "libmldsa.h"
 
@@ -31,17 +30,6 @@ static int test_parameter_set(unsigned int parameter_set)
         return 2;
     if (signature_length != mldsa_signature_size(parameter_set))
         return 3;
-    if (parameter_set == 44) {
-        FILE *file = fopen("/tmp/libmldsa_pk.bin", "wb");
-        fwrite(public_key, 1, public_key_length, file);
-        fclose(file);
-        file = fopen("/tmp/libmldsa_sig.bin", "wb");
-        fwrite(signature, 1, signature_length, file);
-        fclose(file);
-        file = fopen("/tmp/libmldsa_msg.bin", "wb");
-        fwrite(message, 1, sizeof(message), file);
-        fclose(file);
-    }
     if (mldsa_verify(parameter_set, public_key, public_key_length, message, sizeof(message),
             context, sizeof(context), signature, signature_length) != MLDSA_OK)
         return 4;
